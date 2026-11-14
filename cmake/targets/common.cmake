@@ -70,7 +70,7 @@ execute_process(
         OUTPUT_STRIP_TRAILING_WHITESPACE
         RESULT_VARIABLE NODE_VERSION_RESULT)
 if(NOT NODE_VERSION_RESULT EQUAL 0 OR NOT NODE_VERSION MATCHES "^v(20\\.(1[9]|[2-9][0-9])\\.|2[2-9]\\.([1-9][0-9]|1[2-9])\\.|[3-9][0-9]\\.)")
-    message(FATAL_ERROR "Node.js 20.19.0 or newer (excluding Node.js 21), or 22.12.0 or newer is required to build the Web UI. Found '${NODE_VERSION}'.")
+    message(WARNING "Node.js 20.19.0 or newer (excluding Node.js 21), or 22.12.0 or newer is required to build the Web UI. Found '${NODE_VERSION}'. The Web UI build may fail.")
 endif()
 
 set(NPM_INSTALL_FLAGS "--ignore-scripts")
