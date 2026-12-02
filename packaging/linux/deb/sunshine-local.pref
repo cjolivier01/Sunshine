@@ -1,0 +1,34 @@
+# Installed by the sunshine-pin package.
+#
+# Keeps apt from replacing a locally built sunshine with one from a repository.
+# Every repository candidate for the sunshine package is given a negative
+# priority, so it is never chosen on its own and `apt upgrade` and
+# `apt full-upgrade` leave the installed package where it is, whatever version
+# numbers a repository offers. (Naming a version or a .deb file outright still
+# overrides this, as it does any pin.)
+#
+# apt applies the FIRST stanza that matches a version, so order matters here.
+#
+# The first stanza covers the installed version. Without it the "release *"
+# wildcard below would match the dpkg status file too (it is a pseudo-release,
+# a=now), leaving sunshine with no candidate at all. 100 is apt's own priority
+# for a version that exists only in the status file.
+Package: sunshine
+Pin: release a=now
+Pin-Priority: 100
+
+# Everything that comes from an actual repository.
+Package: sunshine
+Pin: release *
+Pin-Priority: -1
+
+# To let one source back through, add a stanza naming that origin ABOVE the
+# "release *" one, since the first match wins (`apt-cache policy` shows the
+# o= value of each repository):
+#
+#   Package: sunshine
+#   Pin: release o=<origin>
+#   Pin-Priority: 500
+#
+# This file is a conffile, so `apt-get remove sunshine-pin` leaves it in place.
+# Use `apt-get purge sunshine-pin` to drop the pin.

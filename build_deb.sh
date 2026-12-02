@@ -4,10 +4,13 @@ set -e
 # an older host compiler. Allow callers to override either toolchain.
 export CC="${CC:-gcc-13}"
 export CXX="${CXX:-g++-13}"
-cuda_compiler="${CMAKE_CUDA_COMPILER:-$(command -v nvcc || true)}"
+# Prefer the update-alternatives toolkit in /usr/local/cuda over PATH, where an
+# older distro nvcc in /usr/bin can shadow it.
+cuda_compiler="${CMAKE_CUDA_COMPILER:-}"
 if [[ -z "$cuda_compiler" && -x /usr/local/cuda/bin/nvcc ]]; then
     cuda_compiler=/usr/local/cuda/bin/nvcc
 fi
+cuda_compiler="${cuda_compiler:-$(command -v nvcc || true)}"
 cmake_cuda_args=()
 if [[ -n "$cuda_compiler" ]]; then
     cmake_cuda_args+=("-DCMAKE_CUDA_COMPILER:FILEPATH=$cuda_compiler")
@@ -27,12 +30,59 @@ fi
 if [[ -n "${CONDA_EXE:-}" ]]; then
     ignore_prefixes+=("$(dirname "$(dirname "$CONDA_EXE")")")
 fi
-cmake --fresh -B build -G Ninja -S . -DBUILD_DOCS=OFF \
+# One build tree per architecture and OS release (e.g. build-amd64-ubuntu24.04),
+# so different kinds of host can build from the same shared checkout at the same
+# time. The release matters as much as the architecture: a DEB built on one
+# Ubuntu release depends on library packages the other does not have.
+arch=$(dpkg --print-architecture)
+build_dir="build-$arch-$(. /etc/os-release && echo "$ID$VERSION_ID")"
+artifacts="$build_dir/cpack_artifacts"
+cmake --fresh -B "$build_dir" -G Ninja -S . -DBUILD_DOCS=OFF \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DSUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine \
     "${cmake_cuda_args[@]}" \
     "-DCMAKE_EXE_LINKER_FLAGS=-L\"$cxx_library_dir\" ${LDFLAGS:-}" \
     "-DCMAKE_IGNORE_PREFIX_PATH=$(IFS=';'; echo "${ignore_prefixes[*]}")"
-ninja -C build
-cpack -G DEB --config ./build/CPackConfig.cmake
-echo "Going to install the new Sunshine DEB file..."
-sudo apt install -y --reinstall ./build/cpack_artifacts/Sunshine.deb
+ninja -C "$build_dir"
+# DEB-DEFAULT names the package sunshine_<version>_<arch>.deb. Clear out DEBs
+# from earlier versions so the one just built is the only match below.
+rm -f "$artifacts"/*.deb
+cpack -G DEB --config "./$build_dir/CPackConfig.cmake" -D CPACK_DEBIAN_FILE_NAME=DEB-DEFAULT
+deb=$(echo "$artifacts"/sunshine_*_"$arch".deb)
+version=$(dpkg-deb -f "$deb" Version)
+
+# sunshine-pin carries an apt preferences file that keeps `apt upgrade` from
+# replacing this local build with a sunshine package from a repository.
+pin_file=99-sunshine-local.pref
+pin_stage="$build_dir/sunshine-pin"
+pin_deb="$artifacts/sunshine-pin_${version}_all.deb"
+rm -rf "$pin_stage"
+install -d -m 0755 "$pin_stage/DEBIAN" "$pin_stage/etc/apt/preferences.d"
+install -m 0644 packaging/linux/deb/sunshine-local.pref \
+    "$pin_stage/etc/apt/preferences.d/$pin_file"
+cat >"$pin_stage/DEBIAN/control" <<EOF
+Package: sunshine-pin
+Source: sunshine
+Version: $version
+Architecture: all
+Maintainer: $(dpkg-deb -f "$deb" Maintainer)
+Section: utils
+Priority: optional
+Description: Keep apt from replacing a locally built sunshine
+ Installs /etc/apt/preferences.d/$pin_file, which gives every
+ repository version of the sunshine package a negative priority. A locally
+ built sunshine .deb then stays installed: apt upgrade and apt full-upgrade
+ will not pull a repository's sunshine over the top of it.
+ .
+ While this package is installed, sunshine cannot be installed from any
+ repository either. The pin file is a conffile, so purge this package
+ (apt-get purge sunshine-pin) to drop the pin; removing it leaves the file
+ behind.
+EOF
+echo "/etc/apt/preferences.d/$pin_file" >"$pin_stage/DEBIAN/conffiles"
+dpkg-deb --build --root-owner-group "$pin_stage" "$pin_deb"
+
+echo "Going to install the new Sunshine DEB files..."
+# Versions are commit hashes, so a newer build often sorts below the installed one.
+sudo apt install -y --reinstall --allow-downgrades "./$deb" "./$pin_deb"
 echo "Done."
