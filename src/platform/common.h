@@ -545,12 +545,13 @@ namespace platf {
     int offset_y;
     int env_width;
     int env_height;
-    int env_logical_width;
-    int env_logical_height;
+    // Only the KMS and Wayland backends set the logical sizes; 0 means "not set".
+    int env_logical_width {0};
+    int env_logical_height {0};
     int width;
     int height;
-    int logical_width;
-    int logical_height;
+    int logical_width {0};
+    int logical_height {0};
 
   protected:
     // collect capture timing data (at loglevel debug)
