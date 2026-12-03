@@ -4,6 +4,11 @@
 the Jetson Multimedia API. It builds the pinned `jetson-ffmpeg` NVMPI bridge,
 a patched static FFmpeg, and Sunshine with the Jetson H.264/HEVC encoder.
 
+Sunshine is built from this checkout, at the submodule revisions it pins.
+FFmpeg is patched in a copy of those sources under `build-jetson/`, so the
+checkout itself is not modified, and the NVMPI patch is picked to match the
+pinned FFmpeg release.
+
 Run `./scripts/jetson/build.sh`, then `probe.sh` and `install.sh`. The install
 script builds and installs the DEB; the package owns `libnvmpi.so` in `/usr/lib`.
 

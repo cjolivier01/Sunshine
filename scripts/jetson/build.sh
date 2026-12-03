@@ -5,10 +5,6 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="${WORK_DIR:-${ROOT_DIR}/build-jetson}"
 JOBS="${JOBS:-$(nproc)}"
 
-SUNSHINE_TAG="v2026.516.143833"
-SUNSHINE_COMMIT="14ffa6fdaa53f7b51512be2b3d24f3939695403c"
-BUILD_DEPS_COMMIT="fce763bb09c73b5952ccdcbc90efb8ba8f53a7de"
-FFMPEG_COMMIT="fb216b5facde2c97cb0ce2e75fb3228aa5ac21fa"
 NVMPI_TAG="v3.10.0"
 NVMPI_COMMIT="8d70c17efeee57f4d956df500fec78a73f8c27d4"
 NODE_VERSION="22.12.0"
@@ -29,6 +25,8 @@ if [[ ! -d /usr/src/jetson_multimedia_api ]]; then
 fi
 
 mkdir -p "${WORK_DIR}"
+# Absolute, because later steps change directory and hand this path to git.
+WORK_DIR="$(cd -- "${WORK_DIR}" && pwd)"
 
 node_major=0
 if command -v node >/dev/null 2>&1; then
@@ -45,7 +43,6 @@ if (( node_major < 20 )); then
 fi
 
 nvmpi_src="${WORK_DIR}/jetson-ffmpeg"
-sunshine_src="${WORK_DIR}/sunshine"
 
 if [[ ! -d "${nvmpi_src}/.git" ]]; then
   git clone --filter=blob:none --branch "${NVMPI_TAG}" https://github.com/gjrtimmer/jetson-ffmpeg.git "${nvmpi_src}"
@@ -60,62 +57,80 @@ cmake -S "${nvmpi_src}" -B "${WORK_DIR}/nvmpi-build" -G Ninja \
   -DCMAKE_INSTALL_PREFIX=/usr/local
 cmake --build "${WORK_DIR}/nvmpi-build" --parallel "${JOBS}"
 
-if [[ ! -d "${sunshine_src}/.git" ]]; then
-  git clone --filter=blob:none --branch "${SUNSHINE_TAG}" --recursive https://github.com/LizardByte/Sunshine.git "${sunshine_src}"
-fi
-git -C "${sunshine_src}" checkout --detach "${SUNSHINE_COMMIT}"
-git -C "${sunshine_src}" reset --hard "${SUNSHINE_COMMIT}"
-git -C "${sunshine_src}" clean -fdx
+# Sunshine is built from this checkout, at the submodule revisions it pins.
 # The build only needs Sunshine's direct submodules plus FFmpeg itself.  Do
 # not recursively fetch FFmpeg's optional AMF submodule: the AMF build target
 # is disabled below, and that large checkout is unnecessary on Jetson.
-git -C "${sunshine_src}" -c submodule.recurse=false submodule update --init --force
-git -C "${sunshine_src}/third-party/build-deps" submodule update --init --force \
-  third-party/FFmpeg/FFmpeg
-git -C "${sunshine_src}/third-party/moonlight-common-c" submodule update --init --recursive --force
+build_deps_src="${ROOT_DIR}/third-party/build-deps"
+ffmpeg_src="${build_deps_src}/third-party/FFmpeg/FFmpeg"
+git -C "${ROOT_DIR}" -c submodule.recurse=false submodule update --init
+git -C "${build_deps_src}" submodule update --init third-party/FFmpeg/FFmpeg
+git -C "${ROOT_DIR}/third-party/moonlight-common-c" submodule update --init --recursive
 
-actual_build_deps="$(git -C "${sunshine_src}/third-party/build-deps" rev-parse HEAD)"
-actual_ffmpeg="$(git -C "${sunshine_src}/third-party/build-deps/third-party/FFmpeg/FFmpeg" rev-parse HEAD)"
-if [[ "${actual_build_deps}" != "${BUILD_DEPS_COMMIT}" || "${actual_ffmpeg}" != "${FFMPEG_COMMIT}" ]]; then
-  echo "Sunshine dependency revisions differ from the tested release." >&2
-  exit 1
+# FFmpeg needs the NVMPI patches.  They go onto a copy of the pinned
+# build-deps and FFmpeg sources in the work directory, so this checkout's
+# submodules stay clean.  The copy is rebuilt from scratch when any of its
+# inputs changes and reused otherwise.
+deps_src="${WORK_DIR}/build-deps-src"
+deps_build="${WORK_DIR}/build-deps"
+deps_inputs="$({
+  git -C "${build_deps_src}" rev-parse HEAD &&
+    git -C "${ffmpeg_src}" rev-parse HEAD &&
+    cat "${BASH_SOURCE[0]}" \
+      "${ROOT_DIR}/patches/jetson/sunshine-build-deps-nvmpi.patch" \
+      "${ROOT_DIR}/patches/jetson/ffmpeg-encoder-only.patch"
+} | sha256sum)"
+if [[ "$(cat "${deps_build}/inputs.sha256" 2>/dev/null)" != "${deps_inputs}" ]]; then
+  rm -rf "${deps_src}" "${deps_build}"
+  mkdir -p "${deps_src}/third-party/FFmpeg/FFmpeg"
+  git -C "${build_deps_src}" archive HEAD | tar -x -C "${deps_src}"
+  git -C "${ffmpeg_src}" archive HEAD | tar -x -C "${deps_src}/third-party/FFmpeg/FFmpeg"
+
+  # jetson-ffmpeg ships one NVMPI patch per FFmpeg release series.
+  ffmpeg_version="$(cut -d. -f1,2 "${deps_src}/third-party/FFmpeg/FFmpeg/RELEASE")"
+  nvmpi_patch="${nvmpi_src}/ffmpeg/patches/ffmpeg${ffmpeg_version}_nvmpi.patch"
+  if [[ ! -f "${nvmpi_patch}" ]]; then
+    echo "jetson-ffmpeg ${NVMPI_TAG} has no NVMPI patch for FFmpeg ${ffmpeg_version}." >&2
+    exit 1
+  fi
+
+  (
+    # The copy is a plain tree that normally sits inside this checkout.  Keep
+    # git, as used here and by the build-deps and FFmpeg build systems, from
+    # treating it as part of the Sunshine repository.
+    export GIT_CEILING_DIRECTORIES="${WORK_DIR}"
+    git -C "${deps_src}" apply "${ROOT_DIR}/patches/jetson/sunshine-build-deps-nvmpi.patch"
+    git -C "${deps_src}/third-party/FFmpeg/FFmpeg" apply "${nvmpi_patch}"
+    git -C "${deps_src}/third-party/FFmpeg/FFmpeg" apply "${ROOT_DIR}/patches/jetson/ffmpeg-encoder-only.patch"
+
+    cmake -S "${deps_src}" -B "${deps_build}" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX="${deps_build}/dist" \
+      -DPARALLEL_BUILDS="${JOBS}" \
+      -DBUILD_ALL=OFF \
+      -DBUILD_ALL_LIBDISPLAYDEVICE=OFF \
+      -DBUILD_ALL_SUNSHINE=OFF \
+      -DBUILD_BOOST=OFF \
+      -DBUILD_FFMPEG=ON \
+      -DBUILD_FFMPEG_AMF=OFF \
+      -DBUILD_FFMPEG_MF=OFF \
+      -DBUILD_FFMPEG_NV_CODEC_HEADERS=OFF \
+      -DBUILD_FFMPEG_SVT_AV1=OFF \
+      -DBUILD_FFMPEG_LIBVA=OFF \
+      -DBUILD_FFMPEG_VULKAN=OFF \
+      -DBUILD_FFMPEG_X264=OFF \
+      -DBUILD_FFMPEG_X265=OFF
+    cmake --build "${deps_build}" --target build-deps --parallel "${JOBS}"
+    cmake --install "${deps_build}"
+  )
+  echo "${deps_inputs}" > "${deps_build}/inputs.sha256"
 fi
 
-git -C "${sunshine_src}" apply "${ROOT_DIR}/patches/jetson/sunshine-jetson-encoder.patch"
-git -C "${sunshine_src}" apply "${ROOT_DIR}/patches/jetson/sunshine-package-nvmpi.patch"
-git -C "${sunshine_src}/third-party/build-deps" apply "${ROOT_DIR}/patches/jetson/sunshine-build-deps-nvmpi.patch"
-ffmpeg_src="${sunshine_src}/third-party/build-deps/third-party/FFmpeg/FFmpeg"
-git -C "${ffmpeg_src}" reset --hard "${FFMPEG_COMMIT}"
-git -C "${ffmpeg_src}" clean -fdx
-git -C "${ffmpeg_src}" apply "${nvmpi_src}/ffmpeg/patches/ffmpeg8.1_nvmpi.patch"
-git -C "${ffmpeg_src}" apply "${ROOT_DIR}/patches/jetson/ffmpeg-encoder-only.patch"
-
-deps_build="${WORK_DIR}/build-deps"
-cmake -S "${sunshine_src}/third-party/build-deps" -B "${deps_build}" \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX="${deps_build}/dist" \
-  -DPARALLEL_BUILDS="${JOBS}" \
-  -DBUILD_ALL=OFF \
-  -DBUILD_ALL_LIBDISPLAYDEVICE=OFF \
-  -DBUILD_ALL_SUNSHINE=OFF \
-  -DBUILD_BOOST=OFF \
-  -DBUILD_FFMPEG=ON \
-  -DBUILD_FFMPEG_AMF=OFF \
-  -DBUILD_FFMPEG_MF=OFF \
-  -DBUILD_FFMPEG_NV_CODEC_HEADERS=OFF \
-  -DBUILD_FFMPEG_SVT_AV1=OFF \
-  -DBUILD_FFMPEG_LIBVA=OFF \
-  -DBUILD_FFMPEG_VULKAN=OFF \
-  -DBUILD_FFMPEG_X264=OFF \
-  -DBUILD_FFMPEG_X265=OFF
-cmake --build "${deps_build}" --target build-deps --parallel "${JOBS}"
-cmake --install "${deps_build}"
-
 sunshine_build="${WORK_DIR}/sunshine-build"
-# Upstream's version script runs git in CMake's working directory. Without
-# explicit metadata it can pick up this wrapper repository's version instead.
-BRANCH=master BUILD_VERSION="${SUNSHINE_TAG}" COMMIT="${SUNSHINE_COMMIT}" \
-cmake -S "${sunshine_src}" -B "${sunshine_build}" -G Ninja \
+# Sunshine's version script runs git in CMake's working directory; configure
+# from this checkout so the version names the commit being built.
+cd "${ROOT_DIR}"
+cmake -S "${ROOT_DIR}" -B "${sunshine_build}" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=/usr \
   -DFFMPEG_PREPARED_BINARIES="${deps_build}/dist/ffmpeg" \

@@ -22,7 +22,9 @@ if [[ -z "${deb_file}" ]]; then
   exit 1
 fi
 
-sudo apt install -y "${deb_file}"
+# Versions are commit hashes, so a newer build often sorts below the installed
+# one, and a rebuild of the same commit carries the same version.
+sudo apt install -y --reinstall --allow-downgrades "${deb_file}"
 
 systemctl --user start app-dev.lizardbyte.app.Sunshine.service
 systemctl --user --no-pager status app-dev.lizardbyte.app.Sunshine.service
