@@ -102,4 +102,6 @@ elseif(UNIX)  # Linux
             "Enable KWin ScreenCast grab if available" ON)
     option(SUNSHINE_ENABLE_PORTAL
             "Enable XDG portal grab if available" ON)
+    option(SUNSHINE_ENABLE_JETSON
+            "Enable Jetson V4L2/NVMPI encoder support when detected." ON)
 endif()

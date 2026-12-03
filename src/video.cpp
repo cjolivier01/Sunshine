@@ -1303,6 +1303,52 @@ namespace video {
   };
 #endif
 
+#if defined(SUNSHINE_BUILD_JETSON)
+  /**
+   * @brief Jetson NVMPI.
+   */
+  encoder_t jetson {
+    "jetson"sv,
+    std::make_unique<encoder_platform_formats_avcodec>(
+      AV_HWDEVICE_TYPE_NONE,
+      AV_HWDEVICE_TYPE_NONE,
+      AV_PIX_FMT_NONE,
+      AV_PIX_FMT_YUV420P,
+      AV_PIX_FMT_NONE,
+      AV_PIX_FMT_NONE,
+      AV_PIX_FMT_NONE,
+      nullptr
+    ),
+    {},  // AV1 is not supported by nvmpi
+    {
+      {
+        {"rc"s, 0},
+        {"preset"s, 1},
+        {"max_perf"s, 1},
+      },
+      {}, {}, {}, {}, {},
+      "hevc_nvmpi"s,
+      {},  // capabilities
+    },
+    {
+      {
+        {"rc"s, 0},
+        {"preset"s, 1},
+        {"max_perf"s, 1},
+        {"poc_type"s, 2},
+        {"profile"s, AV_PROFILE_H264_HIGH},
+        {"cabac"s, 1},
+      },
+      {}, {}, {}, {}, {},
+      "h264_nvmpi"s,
+      {},  // capabilities
+    },
+    {},  // MPEG-2
+    {},  // H.263+
+    PARALLEL_ENCODING | SINGLE_SLICE_ONLY
+  };
+#endif
+
   /**
    * @brief Software.
    */
@@ -1616,6 +1662,9 @@ namespace video {
 #endif
 
   static const std::vector encoders {
+#if defined(SUNSHINE_BUILD_JETSON)
+    &jetson,
+#endif
 #ifndef __APPLE__
     &nvenc,
 #endif
