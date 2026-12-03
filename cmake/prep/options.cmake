@@ -66,4 +66,6 @@ elseif(UNIX)  # Linux
             "Enable XDG portal grab if available" ON)
     option(SUNSHINE_ENABLE_JETSON
             "Enable Jetson V4L2/NVMPI encoder support when detected." ON)
+    set(SUNSHINE_JETSON_NVMPI_LIBRARY "" CACHE FILEPATH
+            "Built libnvmpi shared library to bundle in a Jetson package.")
 endif()

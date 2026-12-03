@@ -5,7 +5,7 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="${WORK_DIR:-${ROOT_DIR}/build-jetson}"
 
 if [[ ! -x "${WORK_DIR}/sunshine-build/sunshine" ]]; then
-  echo "Build output not found. Run scripts/build.sh first." >&2
+  echo "Build output not found. Run scripts/jetson/build.sh first." >&2
   exit 1
 fi
 
@@ -15,13 +15,14 @@ if [[ -x /usr/bin/sunshine && ! -e /usr/bin/sunshine.pre-jetson ]]; then
   sudo cp --preserve=mode,timestamps /usr/bin/sunshine /usr/bin/sunshine.pre-jetson
 fi
 
-sudo cmake --install "${WORK_DIR}/nvmpi-build" --prefix /usr/local
-sudo ldconfig
-sudo cmake --install "${WORK_DIR}/sunshine-build"
-sudo setcap cap_sys_admin,cap_sys_nice+p /usr/bin/sunshine
-sudo udevadm control --reload-rules
-sudo udevadm trigger
+"${ROOT_DIR}/scripts/jetson/package-deb.sh"
+deb_file="$(find "${WORK_DIR}/sunshine-build/cpack_artifacts" -maxdepth 1 -type f -name '*.deb' -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+if [[ -z "${deb_file}" ]]; then
+  echo "Jetson DEB was not created." >&2
+  exit 1
+fi
 
-systemctl --user daemon-reload
+sudo apt install -y "${deb_file}"
+
 systemctl --user start app-dev.lizardbyte.app.Sunshine.service
 systemctl --user --no-pager status app-dev.lizardbyte.app.Sunshine.service

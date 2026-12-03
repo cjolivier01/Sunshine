@@ -3,6 +3,18 @@
 install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/assets/"
         DESTINATION "${SUNSHINE_ASSETS_DIR}")
 
+# NVMPI is the Jetson-specific FFmpeg bridge. It is runtime-loaded by the
+# patched FFmpeg codecs, so bundle it in Jetson DEBs rather than requiring a
+# separate host installation.
+if(SUNSHINE_JETSON_NVMPI_LIBRARY)
+    if(NOT EXISTS "${SUNSHINE_JETSON_NVMPI_LIBRARY}")
+        message(FATAL_ERROR "SUNSHINE_JETSON_NVMPI_LIBRARY does not exist: ${SUNSHINE_JETSON_NVMPI_LIBRARY}")
+    endif()
+    install(FILES "${SUNSHINE_JETSON_NVMPI_LIBRARY}"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+            RENAME "libnvmpi.so")
+endif()
+
 install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/configure-sunshine-host.sh"
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/sunshine/tools"
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
