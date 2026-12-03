@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
+# Builds the two things Sunshine needs to use a Jetson's hardware encoder, for
+# build_deb.sh, which runs this on a Jetson and then builds Sunshine with them.
+# Under WORK_DIR they are:
+#
+#   nvmpi-build/libnvmpi.so   the NVMPI bridge library, which goes into the DEB
+#                             (SUNSHINE_JETSON_NVMPI_LIBRARY)
+#   build-deps/dist/ffmpeg    FFmpeg with the NVMPI encoders, which Sunshine
+#                             links statically (FFMPEG_PREPARED_BINARIES)
 set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-WORK_DIR="${WORK_DIR:-${ROOT_DIR}/build-jetson}"
+WORK_DIR="${WORK_DIR:?is not set. Run ./build_deb.sh, which sets it and runs this script}"
 JOBS="${JOBS:-$(nproc)}"
 
 NVMPI_TAG="v3.10.0"
 NVMPI_COMMIT="8d70c17efeee57f4d956df500fec78a73f8c27d4"
-NODE_VERSION="22.12.0"
 
 case "$(uname -m)" in
   aarch64|arm64) ;;
@@ -20,27 +27,14 @@ if [[ ! -e /dev/v4l2-nvenc ]]; then
 fi
 
 if [[ ! -d /usr/src/jetson_multimedia_api ]]; then
-  echo "Missing /usr/src/jetson_multimedia_api; install the Jetson Multimedia API." >&2
+  echo "Missing /usr/src/jetson_multimedia_api; install it with:" >&2
+  echo "  sudo apt install nvidia-l4t-jetson-multimedia-api" >&2
   exit 1
 fi
 
 mkdir -p "${WORK_DIR}"
-# Absolute, because later steps change directory and hand this path to git.
+# Absolute, because this path is handed to git and CMake, which run elsewhere.
 WORK_DIR="$(cd -- "${WORK_DIR}" && pwd)"
-
-node_major=0
-if command -v node >/dev/null 2>&1; then
-  node_major="$(node -p 'process.versions.node.split(".")[0]')"
-fi
-if (( node_major < 20 )); then
-  node_root="${WORK_DIR}/node-v${NODE_VERSION}-linux-arm64"
-  archive="${WORK_DIR}/node-v${NODE_VERSION}-linux-arm64.tar.xz"
-  if [[ ! -x "${node_root}/bin/node" ]]; then
-    curl -fL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-arm64.tar.xz" -o "${archive}"
-    tar -xf "${archive}" -C "${WORK_DIR}"
-  fi
-  export PATH="${node_root}/bin:${PATH}"
-fi
 
 nvmpi_src="${WORK_DIR}/jetson-ffmpeg"
 
@@ -57,15 +51,13 @@ cmake -S "${nvmpi_src}" -B "${WORK_DIR}/nvmpi-build" -G Ninja \
   -DCMAKE_INSTALL_PREFIX=/usr/local
 cmake --build "${WORK_DIR}/nvmpi-build" --parallel "${JOBS}"
 
-# Sunshine is built from this checkout, at the submodule revisions it pins.
-# The build only needs Sunshine's direct submodules plus FFmpeg itself.  Do
-# not recursively fetch FFmpeg's optional AMF submodule: the AMF build target
-# is disabled below, and that large checkout is unnecessary on Jetson.
+# FFmpeg is built at the revision this checkout pins.  That takes the
+# build-deps submodule and, inside it, FFmpeg alone: none of the other codec
+# libraries there is built below, so their submodules are not fetched.
 build_deps_src="${ROOT_DIR}/third-party/build-deps"
 ffmpeg_src="${build_deps_src}/third-party/FFmpeg/FFmpeg"
-git -C "${ROOT_DIR}" -c submodule.recurse=false submodule update --init
+git -C "${ROOT_DIR}" -c submodule.recurse=false submodule update --init third-party/build-deps
 git -C "${build_deps_src}" submodule update --init third-party/FFmpeg/FFmpeg
-git -C "${ROOT_DIR}/third-party/moonlight-common-c" submodule update --init --recursive
 
 # FFmpeg needs the NVMPI patches.  They go onto a copy of the pinned
 # build-deps and FFmpeg sources in the work directory, so this checkout's
@@ -125,30 +117,3 @@ if [[ "$(cat "${deps_build}/inputs.sha256" 2>/dev/null)" != "${deps_inputs}" ]];
   )
   echo "${deps_inputs}" > "${deps_build}/inputs.sha256"
 fi
-
-sunshine_build="${WORK_DIR}/sunshine-build"
-# Sunshine's version script runs git in CMake's working directory; configure
-# from this checkout so the version names the commit being built.
-cd "${ROOT_DIR}"
-cmake -S "${ROOT_DIR}" -B "${sunshine_build}" -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/usr \
-  -DFFMPEG_PREPARED_BINARIES="${deps_build}/dist/ffmpeg" \
-  -DSUNSHINE_ASSETS_DIR=share/sunshine \
-  -DSUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine \
-  -DBUILD_DOCS=OFF \
-  -DBUILD_TESTS=OFF \
-  -DSUNSHINE_ENABLE_CUDA=OFF \
-  -DSUNSHINE_JETSON_NVMPI_LIBRARY="${WORK_DIR}/nvmpi-build/libnvmpi.so.3.10.0" \
-  -DSUNSHINE_ENABLE_DRM=ON \
-  -DSUNSHINE_ENABLE_KWIN=OFF \
-  -DSUNSHINE_ENABLE_PORTAL=OFF \
-  -DSUNSHINE_ENABLE_TRAY=OFF \
-  -DSUNSHINE_ENABLE_VAAPI=OFF \
-  -DSUNSHINE_ENABLE_VULKAN=OFF \
-  -DSUNSHINE_ENABLE_WAYLAND=OFF \
-  -DSUNSHINE_ENABLE_X11=ON
-cmake --build "${sunshine_build}" --parallel "${JOBS}"
-
-echo "Build complete: ${sunshine_build}/sunshine"
-echo "Run scripts/jetson/probe.sh before installing."

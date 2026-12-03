@@ -37,10 +37,25 @@ fi
 arch=$(dpkg --print-architecture)
 build_dir="build-$arch-$(. /etc/os-release && echo "$ID$VERSION_ID")"
 artifacts="$build_dir/cpack_artifacts"
+# A Jetson encodes in hardware through FFmpeg's NVMPI encoders, which the
+# prebuilt FFmpeg that CMake would download does not have. Build an FFmpeg that
+# has them, and the NVMPI library it loads at run time, which goes into the DEB.
+cmake_jetson_args=()
+if [[ -e /dev/v4l2-nvenc ]]; then
+    jetson_dir="$PWD/$build_dir/jetson"
+    WORK_DIR="$jetson_dir" scripts/jetson/build.sh
+    # CMake installs the path it is given as is, so give it the library file
+    # rather than the libnvmpi.so link to it.
+    cmake_jetson_args+=(
+        "-DFFMPEG_PREPARED_BINARIES=$jetson_dir/build-deps/dist/ffmpeg"
+        "-DSUNSHINE_JETSON_NVMPI_LIBRARY=$(readlink -f "$jetson_dir/nvmpi-build/libnvmpi.so")"
+    )
+fi
 cmake --fresh -B "$build_dir" -G Ninja -S . -DBUILD_DOCS=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DSUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine \
     "${cmake_cuda_args[@]}" \
+    "${cmake_jetson_args[@]}" \
     "-DCMAKE_EXE_LINKER_FLAGS=-L\"$cxx_library_dir\" ${LDFLAGS:-}" \
     "-DCMAKE_IGNORE_PREFIX_PATH=$(IFS=';'; echo "${ignore_prefixes[*]}")"
 ninja -C "$build_dir"
