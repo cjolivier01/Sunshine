@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK_DIR="${WORK_DIR:-${ROOT_DIR}/build}"
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK_DIR="${WORK_DIR:-${ROOT_DIR}/build-jetson}"
 sunshine="${WORK_DIR}/sunshine-build/sunshine"
 nvmpi_lib="${WORK_DIR}/nvmpi-build"
 

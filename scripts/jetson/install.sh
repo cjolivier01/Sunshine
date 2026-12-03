@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK_DIR="${WORK_DIR:-${ROOT_DIR}/build}"
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK_DIR="${WORK_DIR:-${ROOT_DIR}/build-jetson}"
 
 if [[ ! -x "${WORK_DIR}/sunshine-build/sunshine" ]]; then
   echo "Build output not found. Run scripts/build.sh first." >&2
