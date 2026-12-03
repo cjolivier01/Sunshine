@@ -69,7 +69,7 @@ git -C "${sunshine_src}" clean -fdx
 # The build only needs Sunshine's direct submodules plus FFmpeg itself.  Do
 # not recursively fetch FFmpeg's optional AMF submodule: the AMF build target
 # is disabled below, and that large checkout is unnecessary on Jetson.
-git -C "${sunshine_src}" submodule update --init --force
+git -C "${sunshine_src}" -c submodule.recurse=false submodule update --init --force
 git -C "${sunshine_src}/third-party/build-deps" submodule update --init --force \
   third-party/FFmpeg/FFmpeg
 git -C "${sunshine_src}/third-party/moonlight-common-c" submodule update --init --recursive --force
@@ -82,6 +82,7 @@ if [[ "${actual_build_deps}" != "${BUILD_DEPS_COMMIT}" || "${actual_ffmpeg}" != 
 fi
 
 git -C "${sunshine_src}" apply "${ROOT_DIR}/patches/jetson/sunshine-jetson-encoder.patch"
+git -C "${sunshine_src}" apply "${ROOT_DIR}/patches/jetson/sunshine-package-nvmpi.patch"
 git -C "${sunshine_src}/third-party/build-deps" apply "${ROOT_DIR}/patches/jetson/sunshine-build-deps-nvmpi.patch"
 ffmpeg_src="${sunshine_src}/third-party/build-deps/third-party/FFmpeg/FFmpeg"
 git -C "${ffmpeg_src}" reset --hard "${FFMPEG_COMMIT}"
@@ -123,6 +124,7 @@ cmake -S "${sunshine_src}" -B "${sunshine_build}" -G Ninja \
   -DBUILD_DOCS=OFF \
   -DBUILD_TESTS=OFF \
   -DSUNSHINE_ENABLE_CUDA=OFF \
+  -DSUNSHINE_JETSON_NVMPI_LIBRARY="${WORK_DIR}/nvmpi-build/libnvmpi.so.3.10.0" \
   -DSUNSHINE_ENABLE_DRM=ON \
   -DSUNSHINE_ENABLE_KWIN=OFF \
   -DSUNSHINE_ENABLE_PORTAL=OFF \
