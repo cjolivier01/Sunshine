@@ -6,6 +6,20 @@ else()
     add_compile_definitions(SUNSHINE_PLATFORM="linux")
 endif()
 
+# Jetson exposes its hardware encoder through /dev/v4l2-nvenc rather than the
+# desktop NVENC API.  Only enable the Jetson encoder descriptor on a native
+# ARM64 Jetson host; cross builds and other ARM machines keep their normal
+# encoder selection.
+set(SUNSHINE_JETSON_FOUND OFF)
+if(SUNSHINE_ENABLE_JETSON
+        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$"
+        AND EXISTS "/dev/v4l2-nvenc"
+        AND EXISTS "/usr/src/jetson_multimedia_api")
+    set(SUNSHINE_JETSON_FOUND ON)
+    add_compile_definitions(SUNSHINE_BUILD_JETSON)
+    message(STATUS "Jetson hardware encoder detected (/dev/v4l2-nvenc)")
+endif()
+
 # AppImage
 if(${SUNSHINE_BUILD_APPIMAGE})
     # use relative assets path for AppImage
