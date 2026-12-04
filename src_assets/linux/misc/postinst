@@ -49,6 +49,21 @@ if [ ! -x "$(command -v rpm-ostree)" ]; then
   else
     echo "error: udevadm not found or not executable."
   fi
+
+  # Restart Sunshine for every user who has its service enabled or running, so
+  # that the version just installed is the one in use.
+  unit="app-dev.lizardbyte.app.Sunshine.service"
+  for runtime_dir in /run/user/* ; do
+    uid=${runtime_dir##*/}
+    systemctl_user="systemctl --user --machine=$uid@"
+    # A user without a reachable systemd instance has no service to restart.
+    $systemctl_user daemon-reload 2>/dev/null || continue
+    if $systemctl_user --quiet is-enabled "$unit" || $systemctl_user --quiet is-active "$unit" ; then
+      if $systemctl_user restart "$unit" && $systemctl_user --quiet is-active "$unit" ; then
+        echo "Restarted Sunshine for user $(id -nu "$uid")."
+      fi
+    fi
+  done
 else
   echo "rpm-ostree environment detected, skipping post install steps. Restart to apply the changes."
 fi
