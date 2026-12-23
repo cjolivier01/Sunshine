@@ -23,6 +23,8 @@ curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
     flex \
     gcc-13 \
     g++-13 \
+    gcc-14 \
+    g++-14 \
     git \
     graphviz \
     libayatana-appindicator3-dev \

@@ -1,9 +1,9 @@
 #!/bin/bash
 set -e
-# Sunshine needs GCC 13 or newer for std::format. CUDA 12.0 still needs
+# Sunshine needs GCC 14 or newer for std::ranges::to. CUDA 12.0 still needs
 # an older host compiler. Allow callers to override either toolchain.
-export CC="${CC:-gcc-13}"
-export CXX="${CXX:-g++-13}"
+export CC="${CC:-gcc-14}"
+export CXX="${CXX:-g++-14}"
 # Prefer the update-alternatives toolkit in /usr/local/cuda over PATH, where an
 # older distro nvcc in /usr/bin can shadow it.
 cuda_compiler="${CMAKE_CUDA_COMPILER:-}"
@@ -51,9 +51,13 @@ if [[ -e /dev/v4l2-nvenc ]]; then
         "-DSUNSHINE_JETSON_NVMPI_LIBRARY=$(readlink -f "$jetson_dir/nvmpi-build/libnvmpi.so")"
     )
 fi
+# Build the Boost that Sunshine pins instead of using the host's. A host Boost
+# that is new enough is accepted even when only its headers are installed, and
+# the link then fails for want of the libraries.
 cmake --fresh -B "$build_dir" -G Ninja -S . -DBUILD_DOCS=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DSUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine \
+    -DCMAKE_DISABLE_FIND_PACKAGE_Boost=ON \
     "${cmake_cuda_args[@]}" \
     "${cmake_jetson_args[@]}" \
     "-DCMAKE_EXE_LINKER_FLAGS=-L\"$cxx_library_dir\" ${LDFLAGS:-}" \
