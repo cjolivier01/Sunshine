@@ -27,22 +27,80 @@ diff --git a/libavcodec/dynlink_nvmpi.h b/libavcodec/dynlink_nvmpi.h
      /* DMA-BUF fd passthrough symbols (zero-copy, issue #60) */
      NVMPI_LOAD_SYM(nvmpi_decoder_get_frame_fd_dl,   nvmpi_decoder_get_frame_fd);
      NVMPI_LOAD_SYM(nvmpi_encoder_put_frame_fd_dl,   nvmpi_encoder_put_frame_fd);
+diff --git a/libavcodec/nvmpi_enc_ff_internal.h b/libavcodec/nvmpi_enc_ff_internal.h
+--- a/libavcodec/nvmpi_enc_ff_internal.h
++++ b/libavcodec/nvmpi_enc_ff_internal.h
+@@ -37,6 +37,7 @@ typedef struct {
+ 	int wait_timeout;           //blocking-wait ceiling in ms (0 = default 500ms)
+ 	int nonblocking;            //non-blocking mode: put_frame returns EAGAIN instead of blocking
+ 	int encoder_flushing;       //set after EOS was sent to libnvmpi
++	int frames_in_flight;       //frames sent to libnvmpi whose packet has not been returned yet
+ 	int dmabuf_input;           //set when pix_fmt is DRM_PRIME (mmap+CPU-read path)
+ 	int64_t last_bitrate;       //track last-set bitrate for dynamic change detection
+ 	AVFrame *frame; //tmp frame
 diff --git a/libavcodec/nvmpi_enc_runtime.c b/libavcodec/nvmpi_enc_runtime.c
 --- a/libavcodec/nvmpi_enc_runtime.c
 +++ b/libavcodec/nvmpi_enc_runtime.c
-@@ -401,9 +401,11 @@ static int ff_nvmpi_receive_packet(AVCodecContext *avctx, AVPacket *pkt)
+@@ -400,13 +400,29 @@ static int ff_nvmpi_receive_packet(AVCodecContext *avctx, AVPacket *pkt)
+ 	nvPacket *nPkt;
  	AVPacket *aPkt;
  	int res;
++	int wait;
  
 -	/* During flushing, use blocking get_packet to avoid CPU spin while
 -	 * waiting for the DQ thread to deliver final encoded packets. */
 -	res = nvmpi_encoder_get_packet(nvmpi_context->ctx, &nPkt,
 -		(avctx->flags & AV_CODEC_FLAG_LOW_DELAY) || nvmpi_context->encoder_flushing);
-+	/* Sunshine drains receive_packet until EAGAIN after every video frame.
-+	 * A blocking LOW_DELAY read waits 500ms for a second packet on each frame,
-+	 * throttling the entire capture loop to roughly 2 FPS. Only wait while
++	/* Sunshine sends one frame, then drains receive_packet until EAGAIN.
++	 * With LOW_DELAY, wait for the packet of a frame that is still in the
++	 * encoder, so that it is returned by the call that submitted the frame
++	 * instead of one frame late. Do not wait when nothing is in flight: the
++	 * last read of every drain would sit out the whole wait_timeout (500ms),
++	 * throttling the capture loop to roughly 2 FPS. Always wait while
 +	 * flushing, when no more frames can arrive to wake the output thread. */
-+	res = nvmpi_encoder_get_packet(nvmpi_context->ctx, &nPkt,
-+		nvmpi_context->encoder_flushing);
++	wait = nvmpi_context->encoder_flushing ||
++		((avctx->flags & AV_CODEC_FLAG_LOW_DELAY) && nvmpi_context->frames_in_flight > 0);
++	res = nvmpi_encoder_get_packet(nvmpi_context->ctx, &nPkt, wait);
  	if(res<0)
  	{
++		/* The wait timed out. Stop waiting for those frames, so that a
++		 * packet which never arrives costs one timeout, not one per call. */
++		if (wait && !nvmpi_context->encoder_flushing)
++		{
++			av_log(avctx, AV_LOG_WARNING, "nvmpi: no packet for %d frame(s) within the wait timeout\n",
++			       nvmpi_context->frames_in_flight);
++			nvmpi_context->frames_in_flight = 0;
++		}
++
+ 		/* -2 = actual EOS from the V4L2 DQ thread (all packets drained).
+ 		 * -1 = no packet ready yet (DQ thread still processing); return
+ 		 * EAGAIN so FFmpeg keeps calling receive_packet during flush.
+@@ -416,6 +432,9 @@ static int ff_nvmpi_receive_packet(AVCodecContext *avctx, AVPacket *pkt)
+ 		return AVERROR(EAGAIN);
+ 	}
+ 
++	if (nvmpi_context->frames_in_flight > 0)
++		nvmpi_context->frames_in_flight--;
++
+ 	aPkt = (AVPacket*)(nPkt->privData);
+ 	//aPkt->dts=aPkt->pts=nPkt->pts;
+ 	aPkt->dts = aPkt->pts = av_rescale_q(nPkt->pts, NVENC_TIMEBASE, avctx->time_base);
+@@ -468,7 +487,11 @@ int ff_nvmpi_receive_packet_async(AVCodecContext *avctx, AVPacket *pkt)
+ 		{
+ 			if(res != AVERROR_EOF && res != AVERROR(EAGAIN)) return res;
+ 		}
+-		else av_frame_unref(frame);
++		else
++		{
++			if (frame) nvmpi_context->frames_in_flight++;
++			av_frame_unref(frame);
++		}
+ 	}
+ 
+ 	res = ff_nvmpi_receive_packet(avctx, pkt);
+@@ -491,4 +514,5 @@ void nvmpi_flush_encoder(AVCodecContext *avctx)
+ 
+     /* Clear the FFmpeg-side flushing flag so send_frame accepts frames. */
+     nvmpi_context->encoder_flushing = 0;
++    nvmpi_context->frames_in_flight = 0;
+ }
